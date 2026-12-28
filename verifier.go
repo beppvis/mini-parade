@@ -28,6 +28,7 @@ type VerifyResult struct {
 	Match      bool
 }
 
+// this fucntion will let us know thow far has wal advanced right now
 func currentSourceLSN(ctx context.Context, source *pgx.Conn) (pglogrepl.LSN, error) {
 	var s string
 	if err := source.QueryRow(ctx, `SELECT pg_current_wal_lsn()::text`).Scan(&s); err != nil {
@@ -40,6 +41,7 @@ func currentSourceLSN(ctx context.Context, source *pgx.Conn) (pglogrepl.LSN, err
 	return lsn, nil
 }
 
+// waits until replicator's checkpoint reaches the finish line, or gives up after a timeout
 func waitForZeroLag(ctx context.Context, dest *pgx.Conn, slotName string, targetLSN pglogrepl.LSN, timeout time.Duration) (appliedLSN pglogrepl.LSN, caughtUp bool, err error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -98,6 +100,7 @@ func buildOrderedSelectSQL(schema TableSchema) (string, error) {
 		strings.Join(cols, ", "), table, strings.Join(pks, ", ")), nil
 }
 
+// streams every row, feeds it into one running SHA-256, and counts rows
 func hashOrderedRowsTx(ctx context.Context, tx pgx.Tx, selectSQL string) (TableDigest, error) {
 	rows, err := tx.Query(ctx, selectSQL)
 	if err != nil {
@@ -135,6 +138,12 @@ func hashOrderedRowsTx(ctx context.Context, tx pgx.Tx, selectSQL string) (TableD
 	return TableDigest{RowCount: rowCount, HashHex: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
+// does this seqeunce
+// Get the finish line from the source ->
+// Wait for the destination to reach it ->
+// Build the query -> Hash the source inside a REPEATABLE READ, READ ONLY transaction ->
+// Hash the destination the same way, reading applied_lsn first in that same transaction.
+// Compare counts and hashes
 func verifyReplication(ctx context.Context, source *pgx.Conn, dest *pgx.Conn, schema TableSchema, slotName string, lagTimeout time.Duration) (VerifyResult, error) {
 	var res VerifyResult
 
