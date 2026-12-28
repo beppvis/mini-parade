@@ -161,15 +161,14 @@ func run() error {
 
 	stopLoad()
 
-	// 11. Give CDC 1s to drain final committed WAL records after load stopped.
+	// 11. Wait for lag = 0 and then veify ordered row counts + SHA-256 while CDC drains
+	var (
+		verifyRes VerifyResult
+		verifyErr error
+	)
+
 	if loadErr == nil && cdcErr == nil && ctx.Err() == nil {
-		drainTimer := time.NewTimer(1 * time.Second)
-		select {
-		case cdcErr = <-cdcErrCh:
-		case <-ctx.Done():
-		case <-drainTimer.C:
-		}
-		drainTimer.Stop()
+		verifyRes, verifyErr = verifyReplication(ctx, source, dest, schema, cfg.SlotName, 5*time.Second)
 	}
 
 	stopCDC()
@@ -181,7 +180,26 @@ func run() error {
 		return cdcErr
 	}
 
-	fmt.Println("\nReplication window completed.")
+	if verifyErr != nil {
+		return verifyErr
+	}
+
+	fmt.Printf("\nVerification: target_lsn=%s applied_lsn=%s caught_up=%v\n",
+		verifyRes.TargetLSN, verifyRes.AppliedLSN, verifyRes.CaughtUp)
+
+	fmt.Printf("  source: rows=%d sha256=%s\n", verifyRes.Source.RowCount,
+		verifyRes.Source.HashHex)
+
+	fmt.Printf("  dest:   rows=%d sha256=%s\n", verifyRes.Dest.RowCount,
+		verifyRes.Dest.HashHex)
+
+	fmt.Printf("  match=%v\n", verifyRes.Match)
+
+	if !verifyRes.Match {
+		return fmt.Errorf("verification mismatch between source and destination")
+	}
+
+	fmt.Println("\nReplication and verification completed.")
 	return nil
 }
 

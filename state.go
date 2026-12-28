@@ -17,6 +17,10 @@ type MigrationState struct {
 	Phase      string
 }
 
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // Concept :
 // So when the replicatior reads stream of changes from src postgres and applies
 // them and in between if it crasshes it must know where to resume.Without that
@@ -40,13 +44,13 @@ func ensureMigrationStateTable(ctx context.Context, dest *pgx.Conn) error {
 }
 
 // on startup it checks does it has a saved bookmark for a slot
-func loadMigrationState(ctx context.Context, dest *pgx.Conn, slotName string) (MigrationState, bool, error) {
+func loadMigrationState(ctx context.Context, q rowQuerier, slotName string) (MigrationState, bool, error) {
 	var (
 		st     MigrationState
 		lsnStr string
 	)
 
-	err := dest.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT slot_name, applied_lsn, phase
 		FROM public._migration_state
 		WHERE slot_name = $1`, slotName,
