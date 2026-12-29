@@ -1,14 +1,12 @@
-# mini-replicator
+# mini-parade
 
-- learning about postgres and replication stuffs
-- coding and learning together
+Intergration test suite for [mini-replicator](https://github.com/Dharshan2208/mini-replicator)
 
-## blogs i read during devlopment
+flow of main
+1) connect source and dest
+2) ensure that user tabel exists
+3) read Table schema
+4) buildcreateTable
 
-- https://planetscale.com/blog/zero-downtime-migrations-at-petabyte-scale
 
-- https://stripe.dev/blog/how-stripes-document-databases-supported-99.999-uptime-with-zero-downtime-data-migrations
 
-- https://planetscale.com/blog/building-data-pipelines-with-vitess
-
-- https://planetscale.com/blog/how-planetscale-makes-schema-changes

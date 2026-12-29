@@ -8,7 +8,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
 	"github.com/jackc/pglogrepl"
 )
 

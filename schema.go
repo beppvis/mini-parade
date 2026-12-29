@@ -111,6 +111,9 @@ func quoteIdentifier(s string) string {
 	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 }
 
+
+
+
 // Generate destination CREATE TABLE SQL.
 func buildCreateTableSQL(ts TableSchema) (string, error) {
 	if len(ts.Columns) == 0 {
