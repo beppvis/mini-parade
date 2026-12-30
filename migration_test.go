@@ -28,8 +28,8 @@ const (
 type Container = testcontainers.Container
 type Context = context.Context
 
-func startPostgres(ctx Context,t *testing.T, alias , netName string,)  (*postgres.PostgresContainer,error){
-	t.Helper() // to declare this is a helper file
+const postgres_ready string ="database system is ready to accept connections" 
+func startPostgres(ctx Context, alias , netName string,)  (*postgres.PostgresContainer,error){
 	postgresContainer,err := postgres.Run(ctx,"postgres:16",
 		postgres.WithUsername(testDBUser),
 		postgres.WithPassword(testDBPassword),
@@ -38,56 +38,59 @@ func startPostgres(ctx Context,t *testing.T, alias , netName string,)  (*postgre
 		testcontainers.WithCmdArgs("-c","wal_level=logical"),
 		network.WithNetworkName([]string{alias},netName),
 		testcontainers.WithAdditionalWaitStrategy(
-			wait.ForLog("database system is ready to accept connections").WithOccurrence(2),
+			wait.ForLog(postgres_ready).WithOccurrence(2),
 			wait.ForListeningPort("5432/tcp"),
 		),
 	)
 	if err != nil {
-		t.Fatalf("postgres (%s): %v",alias, err)
+		return nil,err
 	}
 
-	t.Cleanup(func () {
-		err := postgresContainer.Terminate(context.Background())
-		t.Logf("postgres cleanup (%s) : %v",alias, err)
-	} )
 	return postgresContainer,nil
 }
 
 
-func TestMigration(t *testing.T){
+func BenchmarkMigration(b *testing.B){
 	ctx := context.Background() 
-	source_pg ,err := startPostgres(ctx,t,"source","localhost")
+	source_pg ,err := startPostgres(ctx,"source","localhost")
 	if err != nil {
+		b.Fatalf("%v",err)
 		return 
 	}
-	dest_pg,err := startPostgres(ctx,t,"dest","localhost")
+	b.Cleanup(func () {
+		_ = source_pg.Terminate(context.Background())
+	} )
+	dest_pg,err := startPostgres(ctx,"dest","localhost")
 	if err != nil {
+		b.Fatalf("%v",err)
 		return 
 	}
+	b.Cleanup(func () {
+		_ = dest_pg.Terminate(context.Background())
+	} )
 	source_dsn,err := source_pg.ConnectionString(ctx)
 	if err != nil {
-		t.Fatalf("%v",err)
+		b.Fatalf("%v",err)
 		return 
 	}
 	dest_dsn,err := dest_pg.ConnectionString(ctx)
 	if err != nil {
-		t.Fatalf("%v",err)
+		b.Fatalf("%v",err)
 		return 
 	}
 	cfg := loadConfig()
 	cfg.SourceDSN=source_dsn
 	cfg.DestDSN=dest_dsn
 	cfg.Schema=testSchema
-	err = runMigrator(ctx,cfg)
-	t.Log("hello")
+	err = runMigrator(ctx,b,cfg)
 	if err != nil {
-		t.Fatalf("%v",err)
+		b.Fatalf("%v",err)
 		return 
 	}
 }
 
 
-func runMigrator(ctx context.Context, cfg Config) error {
+func runMigrator(ctx context.Context, b *testing.B,cfg Config) error {
 	source, dest, closeDBs, err := connectDBs(ctx, cfg)
 	if err != nil {
 		return err
@@ -104,12 +107,12 @@ func runMigrator(ctx context.Context, cfg Config) error {
 		return err
 	}
 
-	fmt.Printf("PID = %d\n", os.Getpid())
+	b.Logf("PID = %d\n", os.Getpid())
 
 	loadErrCh, stopLoad := startLoadGenerator(ctx, cfg)
 	defer stopLoad()
 
-	startLSN, err := resolveStartLSN(ctx, cfg, source, dest, migState, found, loadErrCh)
+	startLSN, err := resolveStartLSN(b,ctx, cfg, source, dest, migState, found, loadErrCh)
 	if err != nil {
 		return err
 	}
@@ -210,6 +213,7 @@ func startLoadGenerator(ctx context.Context, cfg Config) (errCh <-chan error, st
 
 // 8b. Resume from saved LSN or warm up and take a consistent snapshot.
 func resolveStartLSN(
+	b *testing.B,
 	ctx context.Context,
 	cfg Config,
 	source, dest *pgx.Conn,
@@ -234,12 +238,15 @@ func resolveStartLSN(
 	case <-warmup.C:
 	}
 
+	b.ResetTimer()
+	b.StartTimer()
 	snap, err := takeConsistentSnapshot(ctx, cfg, source, dest, cfg.PublicationName, cfg.SlotName)
 	if err != nil {
 		return 0, err
 	}
-	fmt.Printf("\nSnapshot completed: slot=%s consistent_point=%s snapshot=%s rows_copied=%d\n",
-		snap.SlotName, snap.ConsistentPoint, snap.SnapshotName, snap.RowsCopied)
+	b.StopTimer()
+	b.Logf("\nSnapshot completed: slot=%s consistent_point=%s snapshot=%s rows_copied=%d with time %v\n",
+		snap.SlotName, snap.ConsistentPoint, snap.SnapshotName, snap.RowsCopied,b.Elapsed())
 
 	startLSN, err := pglogrepl.ParseLSN(snap.ConsistentPoint)
 	if err != nil {
